@@ -15,6 +15,7 @@ from replay import (
     build_initial_state,
     build_metadata,
     parse_card,
+    public_events,
     serialize_card,
     state_from_dict,
     state_to_dict,
@@ -121,8 +122,6 @@ class GameSession:
         self.last_played_cards: List[Card] = []
         self.last_played_player: Optional[int] = None
         self.replay_saved = False
-        self.bot_eval_events: List[Dict[str, Any]] = []
-        self.bot_eval_cursor = 0
 
         master_rng = random.Random(seed)
         self.bot_rngs: List[Optional[random.Random]] = []
@@ -210,31 +209,55 @@ class GameSession:
         }
 
     def build_response(
-        self, events: List[Dict[str, Any]], bot_eval: Optional[List[Dict[str, Any]]] = None
+        self, events: List[Dict[str, Any]], include_history: bool = False
     ) -> Dict[str, Any]:
-        return {
+        decision = self.pending_decision.to_dict() if self.pending_decision else None
+        if decision:
+            decision["id"] = self.decision_id
+        if decision and decision["type"] == "CHALLENGE":
+            decision["claim"] = {
+                "type": "PLAY",
+                "player": self.last_played_player,
+                "claim_rank": self.state.active_rank,
+                "count": len(self.last_played_cards),
+            }
+        response = {
             "session_id": self.session_id,
             "human_index": self.human_index,
             "public_state": self._public_state(reveal_all=False),
-            "debug_state": self._public_state(reveal_all=True),
-            "pending_decision": self.pending_decision.to_dict() if self.pending_decision else None,
+            "pending_decision": decision,
             "paused": self.paused,
             "finished": self.finished,
-            "events": events,
-            "bot_eval": bot_eval or [],
+            "events": public_events(events),
+        }
+        if include_history:
+            response["history"] = public_events(self.recorder.events)
+        return response
+
+    @property
+    def decision_id(self) -> Optional[str]:
+        if self.pending_decision is None:
+            return None
+        decision = self.pending_decision
+        return f"{self.state.turn_count}:{decision.decision_type}:{decision.player}"
+
+    def diagnostics(self) -> Dict[str, Any]:
+        return {
+            "state": self._public_state(reveal_all=True),
+            "evaluations": [
+                event for event in self.recorder.events
+                if event["type"] == "CHALLENGE_EVAL" or "eval" in event
+            ],
         }
 
     def _collect_new_events(self, before_idx: int) -> List[Dict[str, Any]]:
         return self.recorder.events[before_idx:]
 
-    def consume_bot_eval(self) -> List[Dict[str, Any]]:
-        entries = self.bot_eval_events[self.bot_eval_cursor :]
-        self.bot_eval_cursor = len(self.bot_eval_events)
-        return entries
-
     def _validate_play(self, player: PlayerState, cards: List[Card]) -> None:
         if not 1 <= len(cards) <= 3:
             raise ValueError("You must select 1-3 cards.")
+        if len(set(cards)) != len(cards):
+            raise ValueError("You must select different cards.")
         for card in cards:
             if card not in player.hand:
                 raise ValueError("You must play cards from your hand.")
@@ -529,11 +552,13 @@ class GameSession:
         return session
 
     def save_replay(self, replays_dir: str) -> Optional[str]:
-        if not self.finished or self.replay_saved:
+        if not self.finished:
             return None
+        filename = f"interactive_{self.session_id}.json"
+        if self.replay_saved:
+            return filename
         replay = self.recorder.build_replay()
         os.makedirs(replays_dir, exist_ok=True)
-        filename = f"interactive_{self.session_id}.json"
         path = os.path.join(replays_dir, filename)
         with open(path, "w", encoding="utf-8") as handle:
             json.dump(replay, handle, indent=2, ensure_ascii=False)

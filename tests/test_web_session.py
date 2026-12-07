@@ -1,6 +1,6 @@
 import unittest
 
-from replay import serialize_card
+from replay import project_replay, serialize_card
 from web_session import GameSession
 
 
@@ -77,6 +77,48 @@ class WebSessionTests(unittest.TestCase):
         self.assertTrue(events)
         self.assertIsNotNone(session.pending_decision)
         self.assertEqual(session.pending_decision.decision_type, "CHALLENGE")
+
+    def test_public_views_only_show_claims_until_a_reveal(self) -> None:
+        session = GameSession(4, 1, ["random", "human", "random", "random"], seed=0)
+        opening = session.build_response(session.step())
+        claim = opening["pending_decision"]["claim"]
+        self.assertEqual(claim, {"type": "PLAY", "player": 0, "claim_rank": "Q", "count": 1})
+        self.assertEqual(opening["events"][-1], claim)
+        self.assertNotIn("debug_state", opening)
+        self.assertEqual(opening["public_state"]["pile"], [])
+        self.assertEqual(opening["public_state"]["players"][0]["hand"], [])
+        self.assertTrue(opening["public_state"]["players"][1]["hand"])
+
+        outcome = session.build_response(session.apply_action({"type": "CHALLENGE", "value": True}))
+        reveal, pickup = [event for event in outcome["events"]
+                          if event["type"] in ("CHALLENGE_RESOLUTION", "PICKUP_PILE")]
+        self.assertFalse(reveal["truthful"])
+        self.assertEqual(reveal["revealed"], ["6♥"])
+        self.assertEqual(pickup, {"type": "PICKUP_PILE", "player": 0, "count": 1})
+
+        replay = session.recorder.build_replay()
+        public = project_replay(replay)
+        self.assertEqual(len(public["frames"]), len(public["events"]) + 1)
+        self.assertEqual(public["events"][2], claim)
+        self.assertEqual(public["frames"][3]["pile_size"], 1)
+        self.assertNotIn("pile", public["frames"][0])
+        self.assertNotIn("hand", public["frames"][0]["players"][0])
+        self.assertNotIn("evaluations", public)
+        diagnostics = project_replay(replay, diagnostics=True)
+        self.assertEqual(diagnostics["events"], public["events"])
+        self.assertEqual(diagnostics["frames"][3]["pile"], ["6♥"])
+
+    def test_repeated_card_rejection_preserves_the_decision_and_hand(self) -> None:
+        session = GameSession(4, 0, ["human", "random", "random", "random"], seed=0)
+        session.step()
+        session.apply_action({"type": "SELECT_RANK", "rank": "Q"})
+        card = serialize_card(session.state.players[0].hand[0])
+        before = snapshot_state(session)
+        decision = session.decision_id
+        with self.assertRaisesRegex(ValueError, "different cards"):
+            session.apply_action({"type": "PLAY", "cards": [card, card]})
+        self.assertEqual(snapshot_state(session), before)
+        self.assertEqual(session.decision_id, decision)
 
 
 if __name__ == "__main__":

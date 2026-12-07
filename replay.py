@@ -161,17 +161,17 @@ def apply_event(state: ReplayState, event: Dict[str, Any]) -> None:
         return
     if event_type == "SELECT_RANK":
         state.active_rank = event["rank"]
+        state.current_player = event["player"]
         return
     if event_type == "PLAY":
         player = event["player"]
         cards = event["cards"]
         remove_cards(state.players[player].hand, cards)
         state.pile.extend(cards)
+        state.current_player = player
         return
     if event_type == "CHALLENGE_DECISION":
-        if not event["challenge"]:
-            challenger = event["challenger"]
-            state.current_player = challenger
+        state.current_player = event["challenger"]
         return
     if event_type == "CHALLENGE_EVAL":
         return
@@ -228,6 +228,74 @@ def build_snapshots(replay: Dict[str, Any], interval: int) -> List[Dict[str, Any
         if idx % interval == 0:
             snapshots.append({"event_index": idx, "state": state_to_dict(state)})
     return snapshots
+
+
+def public_event(event: ReplayEvent) -> Optional[ReplayEvent]:
+    """Project one event onto information available to everyone at the table."""
+    event_type = event["type"]
+    fields = {
+        "GAME_START": (),
+        "SELECT_RANK": ("player", "rank"),
+        "PLAY": ("player", "claim_rank"),
+        "CHALLENGE_DECISION": ("challenger", "challenge"),
+        "CHALLENGE_RESOLUTION": ("challenger", "truthful", "revealed"),
+        "PICKUP_PILE": ("player",),
+        "DISCARD_QUAD": ("player", "rank"),
+        "PLACEMENT": ("player", "place"),
+        "GAME_END": ("placements",),
+    }
+    if event_type not in fields:
+        return None
+    projected = {"type": event_type, **{key: event[key] for key in fields[event_type]}}
+    if event_type in ("PLAY", "PICKUP_PILE"):
+        projected["count"] = len(event["cards"])
+    return projected
+
+
+def public_events(events: List[ReplayEvent]) -> List[ReplayEvent]:
+    return [projected for event in events if (projected := public_event(event)) is not None]
+
+
+def project_replay(replay: Dict[str, Any], diagnostics: bool = False) -> Dict[str, Any]:
+    state = state_from_dict(replay["initial_state"])
+
+    def frame() -> Dict[str, Any]:
+        if diagnostics:
+            return state_to_dict(state)
+        return {
+            "active_rank": state.active_rank,
+            "current_player": state.current_player,
+            "pile_size": len(state.pile),
+            "players": [
+                {
+                    "id": idx,
+                    "bot": player.bot,
+                    "placement": player.placement,
+                    "hand_size": len(player.hand),
+                }
+                for idx, player in enumerate(state.players)
+            ],
+        }
+
+    frames = [frame()]
+    events = []
+    evaluations = {}
+    for event in replay.get("events", []):
+        projected = public_event(event)
+        if projected is None:
+            if diagnostics:
+                evaluations.setdefault(len(events), []).append(event)
+            continue
+        apply_event(state, event)
+        events.append(projected)
+        frames.append(frame())
+        if diagnostics and "eval" in event:
+            evaluations.setdefault(len(events), []).append(event)
+
+    result = {"events": events, "frames": frames}
+    if diagnostics:
+        result["evaluations"] = evaluations
+    return result
 
 
 def validate_replay(replay: Dict[str, Any]) -> List[str]:

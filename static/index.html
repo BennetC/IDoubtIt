@@ -1,207 +1,172 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Lying Replay Viewer</title>
-  <link rel="stylesheet" href="styles.css" />
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f4efdf">
+  <meta name="description" content="Play Cheat against a table of bots, call their bluffs, and replay the best turns.">
+  <title>I Doubt It! — The bluffing card game</title>
+  <link rel="stylesheet" href="styles.css">
+  <script type="module" src="app.js"></script>
 </head>
 <body>
-  <header class="topbar">
-    <div class="tabs">
-      <button class="tab active" data-tab="replay">Replay</button>
-      <button class="tab" data-tab="play">Play</button>
+  <a class="skip-link" href="#main">Skip to game</a>
+  <header class="masthead">
+    <div class="masthead-inner">
+      <a class="brand" href="#play" aria-label="I Doubt It! Play">
+        <span class="brand-mark" aria-hidden="true">♠</span><span>I Doubt It<span class="brand-bang">!</span></span>
+      </a>
+      <nav class="modes" aria-label="Game modes">
+        <a id="play-tab" href="#play" aria-current="page">Play</a>
+        <a id="replay-tab" href="#replay">Replay</a>
+      </nav>
+      <button id="rules-button" class="button button-outline" type="button">How to play</button>
     </div>
-    <div id="replay-controls" class="controls">
-      <label>
-        Replay
-        <select id="replay-select"></select>
-      </label>
-      <span id="step-counter">Step 0 / 0</span>
-      <div class="buttons">
-        <button id="btn-start" title="Start">&laquo;</button>
-        <button id="btn-prev" title="Previous">&lsaquo;</button>
-        <button id="btn-play" title="Play">Play</button>
-        <button id="btn-next" title="Next">&rsaquo;</button>
-        <button id="btn-end" title="End">&raquo;</button>
-      </div>
-      <label>
-        Speed
-        <select id="speed-select">
-          <option value="0.5">0.5x</option>
-          <option value="1" selected>1x</option>
-          <option value="2">2x</option>
-          <option value="4">4x</option>
-        </select>
-      </label>
-      <label class="toggle">
-        <input type="checkbox" id="public-toggle" />
-        Public view
-      </label>
-    </div>
-    <div id="play-controls" class="controls hidden">
-      <label>
-        Players
-        <select id="play-player-count">
-          <option value="2">2</option>
-          <option value="3">3</option>
-          <option value="4" selected>4</option>
-          <option value="5">5</option>
-          <option value="6">6</option>
-        </select>
-      </label>
-      <label>
-        Human Seat
-        <select id="play-human-seat"></select>
-      </label>
-      <label>
-        Bot Type
-        <select id="play-bot-type">
-          <option value="random" selected>random</option>
-          <option value="heuristic">heuristic</option>
-        </select>
-      </label>
-      <label>
-        Seed
-        <input id="play-seed" type="number" placeholder="optional" />
-      </label>
-      <div class="buttons">
-        <button id="play-start">Start New Game</button>
-        <button id="play-pause">Pause</button>
-        <button id="play-resume">Resume</button>
-        <button id="play-stop">Stop Game</button>
-      </div>
-      <label>
-        Save Name
-        <input id="play-save-name" type="text" placeholder="my-save" />
-      </label>
-      <button id="play-save">Save Game</button>
-      <label>
-        Saves
-        <select id="play-save-select"></select>
-      </label>
-      <button id="play-load">Load Game</button>
-      <label class="toggle">
-        <input type="checkbox" id="play-debug-toggle" />
-        Debug view
-      </label>
-      <label class="toggle">
-        <input type="checkbox" id="play-bot-eval-toggle" />
-        Debug: Bot eval
-      </label>
-    </div>
-    <input id="step-slider" type="range" min="0" max="0" value="0" />
   </header>
 
-  <main>
-    <section id="replay-view" class="layout">
-      <section class="panel left">
-        <h2>Current Event</h2>
-        <div id="event-text" class="event-text">Load a replay to begin.</div>
-        <div class="state-list">
-          <div><strong>Active Rank:</strong> <span id="active-rank">-</span></div>
-          <div><strong>Current Turn:</strong> <span id="current-player">-</span></div>
-          <div><strong>Pile Size:</strong> <span id="pile-size">0</span></div>
+  <main id="main" class="main">
+    <section id="welcome" class="welcome" aria-labelledby="welcome-title">
+      <div class="welcome-content">
+        <p class="eyebrow welcome-kicker"><span aria-hidden="true">♦</span> The bluffing card game</p>
+        <h1 id="welcome-title">I Doubt It<em>!</em></h1>
+        <p class="welcome-intro">Play your cards face down. Tell the table what you played. See who believes you.</p>
+        <div class="welcome-actions">
+          <button id="quick-play" class="button button-paper" type="button">Quick Play <span aria-hidden="true">→</span></button>
+          <button id="setup-button" class="button button-on-felt" type="button">Match setup</button>
         </div>
-        <details class="history" open>
-          <summary>History</summary>
-          <div class="history-controls">
-            <label>
-              Order
-              <select id="history-order">
-                <option value="desc" selected>Newest first</option>
-                <option value="asc">Oldest first</option>
-              </select>
-            </label>
-          </div>
-          <ol id="history-list"></ol>
-        </details>
-        <details class="history">
-          <summary>Bot Eval (Current Event)</summary>
-          <div id="replay-bot-eval" class="bot-eval-panel"></div>
-        </details>
-      </section>
+        <p id="welcome-error" class="error" role="alert" hidden></p>
+      </div>
+      <div class="welcome-art" aria-hidden="true">
+        <div class="hero-orbit"></div>
+        <div class="hero-card hero-card-left"><span>Q<br>♥</span><strong>♥</strong><span>Q<br>♥</span></div>
+        <div class="hero-card hero-card-right"><span>Q<br>♠</span><strong>♠</strong><span>Q<br>♠</span></div>
+        <div class="hero-card hero-card-back"><span>♦</span><strong>?</strong><span>♦</span></div>
+      </div>
+    </section>
+    <div id="welcome-footer" class="welcome-footer">
+      <div class="practice">
+        <span class="practice-mark" aria-hidden="true">!</span>
+        <div><h2>Make your first call</h2><p>Start at a bot’s claim and decide if it’s a bluff.</p></div>
+        <button id="practice-button" class="button button-outline" type="button">Try a challenge <span aria-hidden="true">→</span></button>
+      </div>
+      <a id="sample-button" class="sample-link" href="#replay">Watch a replay <span aria-hidden="true">↗</span></a>
+    </div>
 
-      <section class="panel center">
-        <h2>Pile</h2>
-        <div id="pile-cards" class="card-list"></div>
-      </section>
-
-      <section class="panel right">
-        <h2>Players</h2>
-        <div id="players"></div>
-      </section>
+    <section id="replay-picker" class="replay-picker" aria-label="Replay selection" hidden>
+      <h1>Replay</h1>
+      <label class="field">Match <select id="replay-select"></select></label>
+      <p id="replay-message" role="status"></p>
     </section>
 
-    <section id="play-view" class="layout hidden">
-      <section class="panel left">
-        <h2>Game Status</h2>
-        <div id="play-status" class="event-text">Start a new game to begin.</div>
-        <div class="state-list">
-          <div><strong>Active Rank:</strong> <span id="play-active-rank">-</span></div>
-          <div><strong>Current Turn:</strong> <span id="play-current-player">-</span></div>
-          <div><strong>Pile Size:</strong> <span id="play-pile-size">0</span></div>
+    <section id="table-shell" class="table-shell" aria-label="Game table" hidden>
+      <div class="table-toolbar">
+        <div class="table-title"><h1 id="table-heading">The table</h1><p id="table-meta"></p></div>
+        <div class="toolbar-actions">
+          <button id="match-button" class="button button-outline" type="button">Match menu</button>
+          <button id="history-button" class="button button-outline" type="button">History</button>
         </div>
-        <div class="human-actions">
-          <h3>Human Action</h3>
-          <div id="play-decision" class="player-meta">Waiting for game start.</div>
-          <div id="play-rank-buttons" class="buttons wrap"></div>
-          <div id="play-hand" class="card-list"></div>
-          <button id="play-submit" class="hidden">Play Selected</button>
-          <div id="play-challenge-buttons" class="buttons wrap"></div>
+      </div>
+
+      <div id="table" class="table" data-mode="play">
+        <div class="table-inlay" aria-hidden="true"></div>
+        <div id="seats" class="seats" aria-label="Players"></div>
+        <div id="table-center" class="table-center">
+          <p id="table-kicker" class="eyebrow table-kicker"></p>
+          <h2 id="table-headline" tabindex="-1"></h2>
+          <div id="pile" class="pile"></div>
+          <p id="table-caption" class="table-caption"></p>
         </div>
-        <details class="history" open>
-          <summary>History</summary>
-          <div class="history-controls">
-            <label>
-              Order
-              <select id="play-history-order">
-                <option value="desc" selected>Newest first</option>
-                <option value="asc">Oldest first</option>
-              </select>
-            </label>
-          </div>
-          <ol id="play-history-list"></ol>
-        </details>
-        <details class="history">
-          <summary>Bot Eval (Live)</summary>
-          <ol id="play-bot-eval-list" class="bot-eval-list"></ol>
-        </details>
-        <details class="history">
-          <summary>After-game analysis</summary>
-          <div class="history-controls">
-            <label>
-              Player
-              <select id="play-bot-eval-player-filter"></select>
-            </label>
-            <label>
-              Decision
-              <select id="play-bot-eval-type-filter">
-                <option value="all" selected>All</option>
-                <option value="CHALLENGE_DECISION">Challenge decisions</option>
-                <option value="SELECT_RANK">Rank selections</option>
-              </select>
-            </label>
-          </div>
-          <ol id="play-bot-eval-analysis" class="bot-eval-list"></ol>
-        </details>
-      </section>
+        <div id="table-facts" class="table-facts"></div>
+      </div>
 
-      <section class="panel center">
-        <h2>Pile</h2>
-        <div id="play-pile-cards" class="card-list"></div>
-      </section>
+      <div id="play-dock" class="dock" hidden>
+        <div id="hand-section" class="hand-section">
+          <div class="hand-title"><h2>Your hand</h2><span id="hand-count"></span></div>
+          <div id="hand" class="hand" role="group" aria-label="Your cards"></div>
+        </div>
+        <div id="decision" class="decision">
+          <p id="decision-title" class="eyebrow"></p>
+          <p id="decision-hint"></p>
+          <div id="decision-actions" class="decision-actions"></div>
+        </div>
+        <p id="game-error" class="error" role="alert" hidden></p>
+      </div>
 
-      <section class="panel right">
-        <h2>Players</h2>
-        <div id="play-players"></div>
-      </section>
+      <div id="replay-dock" class="dock replay-dock" hidden>
+        <div class="timeline">
+          <div class="timeline-heading"><span id="step-counter"></span><span id="replay-event"></span></div>
+          <div class="scrubber">
+            <div id="timeline-marks" class="timeline-marks" aria-hidden="true"></div>
+            <input id="step-slider" type="range" min="0" max="0" value="0" aria-label="Replay step">
+          </div>
+        </div>
+        <div class="replay-actions">
+          <div class="transport" aria-label="Replay playback">
+            <button id="replay-start" class="button button-outline icon-button" type="button" aria-label="First event" title="First event">|‹</button>
+            <button id="replay-prev" class="button button-outline icon-button" type="button" aria-label="Previous event" title="Previous event">‹</button>
+            <button id="replay-play" class="button button-dark" type="button">Play</button>
+            <button id="replay-next" class="button button-outline icon-button" type="button" aria-label="Next event" title="Next event">›</button>
+            <button id="replay-end" class="button button-outline icon-button" type="button" aria-label="Last event" title="Last event">›|</button>
+          </div>
+          <div class="replay-options">
+            <button id="replay-highlight" class="button button-outline" type="button">Next challenge</button>
+            <label class="field inline-field">Speed <select id="replay-speed"><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option></select></label>
+          </div>
+        </div>
+      </div>
+      <p id="announcement" class="sr-only" role="status"></p>
     </section>
   </main>
 
-  <div id="error-banner" class="error hidden"></div>
-  <div id="play-error-banner" class="error hidden"></div>
+  <dialog id="rules-dialog" aria-labelledby="rules-title">
+    <div class="dialog-heading"><h2 id="rules-title">How to play</h2><form method="dialog"><button class="button button-outline icon-button" aria-label="Close rules">×</button></form></div>
+    <p>Get rid of your cards. Four of a kind is discarded automatically.</p>
+    <ol class="rules-list">
+      <li><strong>Make a claim.</strong> Play one to three cards face down and claim they all match the rank on the table. You can bluff.</li>
+      <li><strong>Call it or let it pass.</strong> The next player can say “I Doubt It.” If they let it pass, they play on the same rank.</li>
+      <li><strong>See who takes the pile.</strong> A caught bluffer takes it. If the claim was true, the challenger takes it. The next player then chooses a new rank.</li>
+    </ol>
+  </dialog>
 
-  <script src="app.js"></script>
+  <dialog id="match-dialog" aria-labelledby="match-title">
+    <div class="dialog-heading"><h2 id="match-title">Match setup</h2><form method="dialog"><button class="button button-outline icon-button" aria-label="Close match menu">×</button></form></div>
+    <div id="current-match" class="menu-section" hidden>
+      <div class="menu-actions">
+        <button id="pause-match" class="button button-outline" type="button">Pause match</button>
+        <button id="end-match" class="button button-outline" type="button">End match</button>
+      </div>
+      <form id="save-form" class="menu-form">
+        <label class="field">Save name <input id="save-name" required maxlength="100" placeholder="Friday game"></label>
+        <button id="save-match" class="button button-outline" type="submit">Save match</button>
+      </form>
+    </div>
+    <form id="setup-form" class="menu-section">
+      <div class="form-grid">
+        <label class="field">Seats <select id="seat-count"><option>2</option><option>3</option><option selected>4</option><option>5</option><option>6</option></select></label>
+        <label class="field">Your seat <select id="human-seat"></select></label>
+        <label class="field">Bot style <select id="bot-type"><option value="random">Unpredictable</option><option value="heuristic">Strategic</option></select></label>
+        <label class="field">Seed <input id="seed" type="number" step="1" placeholder="Random"></label>
+      </div>
+      <button class="button button-dark" type="submit">Start new match</button>
+    </form>
+    <form id="load-form" class="menu-section menu-form">
+      <label class="field">Saved match <select id="save-select" disabled></select></label>
+      <button id="load-match" class="button button-outline" type="submit" disabled>Load match</button>
+    </form>
+    <p id="match-feedback" role="status"></p>
+  </dialog>
+
+  <dialog id="history-dialog" aria-labelledby="history-title">
+    <div class="dialog-heading"><h2 id="history-title">Table history</h2><form method="dialog"><button class="button button-outline icon-button" aria-label="Close history">×</button></form></div>
+    <ol id="history-list" class="history-list"></ol>
+    <details id="diagnostics-section" class="diagnostics" hidden>
+      <summary>Developer diagnostics</summary>
+      <div class="diagnostic-actions">
+        <button id="show-diagnostics" class="button button-outline" type="button">Reveal developer data</button>
+        <label class="field" id="diagnostic-select-label" hidden>Player <select id="diagnostic-select"></select></label>
+      </div>
+      <pre id="diagnostic-output"></pre>
+    </details>
+  </dialog>
 </body>
 </html>
