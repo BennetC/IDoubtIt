@@ -1,6 +1,6 @@
-# Lying (Cheat) CLI Simulator
+# I Doubt It!
 
-A command-line simulator for the card game **Lying** (a.k.a. Cheat). It supports 2–6 bot players, full turn-by-turn verbose logs, and baseline bot policies for future experimentation.
+A browser game and command-line simulator for **Cheat**. Play against bots, call their bluffs, and review the match from the same table.
 
 ## Run
 
@@ -14,13 +14,15 @@ python main.py --players 4 --bots heuristic random heuristic random --games 1 --
 python main.py --players 4 --bots heuristic random heuristic random --seed 123 --games 1 --save-replay replays/game_123.json
 ```
 
-### Run the Replay Web UI
+### Play in the browser
 
 ```bash
 python webapp.py --replays-dir replays --port 8000
 ```
 
-Open `http://localhost:8000` in a browser to explore the replay.
+Open `http://127.0.0.1:8000` and choose **Quick Play** for a four-seat match or **Try a challenge** for a seeded opening bluff. Match setup lets you choose two to six seats, switch bot styles, and load a save. Use the match menu to pause or save a game.
+
+The **Replay** tab shows claims, challenges, and pile pickups on a timeline. Completed matches are recorded automatically. Add `--diagnostics` on a loopback host to inspect hidden hands and bot evaluation data from the History dialog.
 
 ### Sample Replay
 
@@ -79,5 +81,5 @@ P0 finishes in place 1.
 ## Tests
 
 ```bash
-python -m unittest tests/test_rules.py
+python -m unittest discover -s tests
 ```

@@ -8,9 +8,9 @@ from http import HTTPStatus
 from http.server import SimpleHTTPRequestHandler
 from socketserver import TCPServer
 from typing import Dict, List, Optional
-from urllib.parse import unquote
+from urllib.parse import parse_qs, unquote, urlsplit
 
-from replay import validate_replay
+from replay import project_replay, validate_replay
 from web_session import GameSession
 
 
@@ -18,6 +18,7 @@ from web_session import GameSession
 class SessionStore:
     session: Optional[GameSession] = None
     record_eval_in_replay: bool = False
+    diagnostics_enabled: bool = False
 
 
 class ReplayRequestHandler(SimpleHTTPRequestHandler):
@@ -37,6 +38,18 @@ class ReplayRequestHandler(SimpleHTTPRequestHandler):
         super().__init__(*args, directory=static_dir, **kwargs)
 
     def do_GET(self) -> None:  # noqa: N802
+        if self.path == "/api/config":
+            self.send_json({"diagnostics": self.session_store.diagnostics_enabled})
+            return
+        if self.path == "/api/game/diagnostics":
+            if not self.session_store.diagnostics_enabled:
+                self.send_json_error("Diagnostics are disabled.", HTTPStatus.FORBIDDEN)
+            elif self.session_store.session is None:
+                self.send_json_error("No active session", HTTPStatus.NOT_FOUND)
+            else:
+                session = self.session_store.session
+                self.send_json({"session_id": session.session_id, **session.diagnostics()})
+            return
         if self.path == "/api/replays":
             self.handle_replays_list()
             return
@@ -87,20 +100,27 @@ class ReplayRequestHandler(SimpleHTTPRequestHandler):
         self.send_json({"replays": files})
 
     def handle_replay_fetch(self) -> None:
-        name = unquote(self.path.replace("/api/replay/", "", 1))
-        if "/" in name or "\\" in name:
-            self.send_error(HTTPStatus.BAD_REQUEST, "Invalid replay name")
+        url = urlsplit(self.path)
+        name = unquote(url.path.removeprefix("/api/replay/"))
+        diagnostics = parse_qs(url.query).get("view") == ["diagnostics"]
+        if diagnostics and not self.session_store.diagnostics_enabled:
+            self.send_json_error("Diagnostics are disabled.", HTTPStatus.FORBIDDEN)
+            return
+        if "/" in name or "\\" in name or not name.endswith(".json"):
+            self.send_json_error("Invalid replay name", HTTPStatus.BAD_REQUEST)
             return
         path = os.path.join(self.replays_dir, name)
         if not os.path.isfile(path):
-            self.send_error(HTTPStatus.NOT_FOUND, "Replay not found")
+            self.send_json_error("Replay not found", HTTPStatus.NOT_FOUND)
             return
-        with open(path, "r", encoding="utf-8") as handle:
-            replay_data = json.load(handle)
-        errors = validate_replay(replay_data)
-        if errors:
-            replay_data["validation_errors"] = errors
-        self.send_json(replay_data)
+        try:
+            with open(path, "r", encoding="utf-8") as handle:
+                replay_data = json.load(handle)
+            if validate_replay(replay_data):
+                raise ValueError("Invalid replay")
+            self.send_json(project_replay(replay_data, diagnostics=diagnostics))
+        except (OSError, KeyError, TypeError, ValueError):
+            self.send_json_error("This replay could not be read.", HTTPStatus.UNPROCESSABLE_ENTITY)
 
     def handle_saves_list(self) -> None:
         os.makedirs(self.saves_dir, exist_ok=True)
@@ -135,16 +155,20 @@ class ReplayRequestHandler(SimpleHTTPRequestHandler):
             bot_types = ["random"] * player_count
         bot_types = list(bot_types)
         bot_types[human_index] = "human"
-        session = GameSession(
-            player_count=player_count,
-            human_index=human_index,
-            bot_types=bot_types,
-            seed=seed,
-            record_eval_in_replay=self.session_store.record_eval_in_replay,
-        )
+        try:
+            session = GameSession(
+                player_count=player_count,
+                human_index=human_index,
+                bot_types=bot_types,
+                seed=seed,
+                record_eval_in_replay=self.session_store.record_eval_in_replay,
+            )
+        except (TypeError, ValueError) as exc:
+            self.send_json_error(str(exc), HTTPStatus.BAD_REQUEST)
+            return
         self.session_store.session = session
         events = session.step()
-        self.send_json(session.build_response(events, bot_eval=session.consume_bot_eval()))
+        self.send_game_response(session, events)
 
     def handle_game_action(self) -> None:
         session = self.session_store.session
@@ -159,15 +183,14 @@ class ReplayRequestHandler(SimpleHTTPRequestHandler):
         if not isinstance(action, dict):
             self.send_json_error("Missing action", HTTPStatus.BAD_REQUEST)
             return
+        if "decision_id" in payload and payload["decision_id"] != session.decision_id:
+            self.send_json_error("That decision has already changed.", HTTPStatus.CONFLICT)
+            return
         try:
             events = session.apply_action(action)
             if not session.pending_decision:
                 events.extend(session.step())
-            replay_name = session.save_replay(self.replays_dir)
-            response = session.build_response(events, bot_eval=session.consume_bot_eval())
-            if replay_name:
-                response["replay_saved"] = replay_name
-            self.send_json(response)
+            self.send_game_response(session, events)
         except ValueError as exc:
             self.send_json_error(str(exc), HTTPStatus.BAD_REQUEST)
 
@@ -182,11 +205,7 @@ class ReplayRequestHandler(SimpleHTTPRequestHandler):
             return
         try:
             events = session.step()
-            replay_name = session.save_replay(self.replays_dir)
-            response = session.build_response(events, bot_eval=session.consume_bot_eval())
-            if replay_name:
-                response["replay_saved"] = replay_name
-            self.send_json(response)
+            self.send_game_response(session, events)
         except ValueError as exc:
             self.send_json_error(str(exc), HTTPStatus.BAD_REQUEST)
 
@@ -200,7 +219,7 @@ class ReplayRequestHandler(SimpleHTTPRequestHandler):
             self.send_json_error("Session mismatch", HTTPStatus.BAD_REQUEST)
             return
         session.paused = True
-        self.send_json(session.build_response([], bot_eval=session.consume_bot_eval()))
+        self.send_game_response(session, [])
 
     def handle_game_resume(self) -> None:
         session = self.session_store.session
@@ -213,7 +232,7 @@ class ReplayRequestHandler(SimpleHTTPRequestHandler):
             return
         session.paused = False
         events = session.step()
-        self.send_json(session.build_response(events, bot_eval=session.consume_bot_eval()))
+        self.send_game_response(session, events)
 
     def handle_game_stop(self) -> None:
         payload = self.read_json()
@@ -264,12 +283,25 @@ class ReplayRequestHandler(SimpleHTTPRequestHandler):
         if not os.path.isfile(path):
             self.send_json_error("Save not found", HTTPStatus.NOT_FOUND)
             return
-        with open(path, "r", encoding="utf-8") as handle:
-            save_data = json.load(handle)
-        session = GameSession.from_save_dict(save_data)
+        try:
+            with open(path, "r", encoding="utf-8") as handle:
+                save_data = json.load(handle)
+            session = GameSession.from_save_dict(save_data)
+        except (OSError, KeyError, TypeError, ValueError):
+            self.send_json_error("This saved match could not be read.", HTTPStatus.UNPROCESSABLE_ENTITY)
+            return
         self.session_store.session = session
         events = session.step()
-        self.send_json(session.build_response(events, bot_eval=session.consume_bot_eval()))
+        self.send_game_response(session, events, include_history=True)
+
+    def send_game_response(
+        self, session: GameSession, events: List[Dict], include_history: bool = False
+    ) -> None:
+        response = session.build_response(events, include_history=include_history)
+        replay_name = session.save_replay(self.replays_dir)
+        if replay_name:
+            response["replay_saved"] = replay_name
+        self.send_json(response)
 
     def read_json(self) -> Dict[str, object]:
         length = int(self.headers.get("Content-Length", "0"))
@@ -301,17 +333,21 @@ class ReplayRequestHandler(SimpleHTTPRequestHandler):
 
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Replay web server")
+    parser = argparse.ArgumentParser(description="IDoubtIt web server")
     parser.add_argument("--replays-dir", type=str, default="replays", help="Replay folder")
     parser.add_argument("--saves-dir", type=str, default="saves", help="Save game folder")
     parser.add_argument("--port", type=int, default=8000, help="Port to listen on")
-    parser.add_argument("--host", type=str, default="0.0.0.0", help="Host interface")
+    parser.add_argument("--host", type=str, default="127.0.0.1", help="Host interface")
+    parser.add_argument("--diagnostics", action="store_true", help="Enable local developer views")
     parser.add_argument(
         "--record-eval-in-replay",
         action="store_true",
         help="Store bot eval data in replay events",
     )
-    return parser.parse_args()
+    args = parser.parse_args()
+    if args.diagnostics and args.host not in ("127.0.0.1", "localhost"):
+        parser.error("--diagnostics requires a loopback host")
+    return args
 
 
 def main() -> None:
@@ -319,7 +355,9 @@ def main() -> None:
     os.makedirs(args.replays_dir, exist_ok=True)
     os.makedirs(args.saves_dir, exist_ok=True)
     static_dir = os.path.join(os.path.dirname(__file__), "static")
-    session_store = SessionStore(record_eval_in_replay=args.record_eval_in_replay)
+    session_store = SessionStore(
+        record_eval_in_replay=args.record_eval_in_replay, diagnostics_enabled=args.diagnostics
+    )
     handler = lambda *handler_args, **handler_kwargs: ReplayRequestHandler(  # noqa: E731
         *handler_args,
         replays_dir=args.replays_dir,
